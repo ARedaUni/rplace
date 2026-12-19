@@ -1,54 +1,48 @@
-// Idle until POST /play?speed=N. Streams data/window.csv into Kafka, paced by event time / speed.
-import { createReadStream } from "node:fs";
-import { createInterface } from "node:readline";
+// Idle until GET /play?speed=N, then replays data/events.parquet into Kafka, paced by event time / speed.
+// GET /status (or any other path) reports { playing, sent, total }.
 import { createServer } from "node:http";
-import { kafka, TOPIC, PARTITIONS, cellOf } from "./shared.ts";
+import { kafka, TOPIC, PARTITIONS } from "./shared.ts";
+import { countEvents, readEvents } from "./events.ts";
+import { paced, realClock } from "./pacing.ts";
+
+const API_RESET_URL = "http://localhost:3000/reset";
+const DEFAULT_SPEED = 60;
 
 const producer = kafka.producer();
-const admin = kafka.admin();
-await admin.connect();
-await admin.createTopics({ topics: [{ topic: TOPIC, numPartitions: PARTITIONS }] });
-await admin.disconnect();
-await producer.connect();
+const status = { playing: false, sent: 0, total: 0 };
 
-let playing = false;
-const status = { sent: 0, total: 0 };
+async function ensureTopic() {
+  const admin = kafka.admin();
+  await admin.connect();
+  await admin.createTopics({ topics: [{ topic: TOPIC, numPartitions: PARTITIONS }] });
+  await admin.disconnect();
+}
+
+const resetAggregator = () => fetch(API_RESET_URL, { method: "POST" });
 
 async function play(speed: number) {
-  await fetch("http://localhost:3000/reset", { method: "POST" });
+  await resetAggregator();
   status.sent = 0;
-
-  const rows: { ts: number; key: string; value: string }[] = [];
-  for await (const line of createInterface({ input: createReadStream("data/window.csv") })) {
-    const [ts, , x, y] = line.split(",");
-    rows.push({ ts: +ts, key: String(cellOf(+x, +y)), value: line });
-  }
-  status.total = rows.length;
-
-  const t0 = rows[0].ts, wall0 = Date.now();
-  let i = 0;
-  while (i < rows.length) {
-    // ponytail: batch everything now due and sleep to the next event; per-event sleeps can't hit 1000x
-    const due = t0 + (Date.now() - wall0) * speed;
-    const start = i;
-    while (i < rows.length && rows[i].ts <= due) i++;
-    if (i > start) {
-      await producer.send({ topic: TOPIC, messages: rows.slice(start, i) });
-      status.sent += i - start;
-    } else {
-      await new Promise((res) => setTimeout(res, Math.min(50, (rows[i].ts - due) / speed)));
-    }
+  status.total = await countEvents();
+  for await (const batch of paced(readEvents(), speed, realClock)) {
+    await producer.send({ topic: TOPIC, messages: batch.map(({ key, value }) => ({ key, value })) });
+    status.sent += batch.length;
   }
 }
+
+function startPlay(speed: number) {
+  status.playing = true;
+  play(speed).catch(console.error).finally(() => (status.playing = false));
+}
+
+const speedFrom = (param: string | null) => (Number(param) > 0 ? Number(param) : DEFAULT_SPEED);
+
+await ensureTopic();
+await producer.connect();
 
 createServer((req, res) => {
   res.setHeader("access-control-allow-origin", "*");
   const url = new URL(req.url!, "http://x");
-  if (url.pathname === "/play" && !playing) {
-    playing = true;
-    play(Number(url.searchParams.get("speed") ?? 60))
-      .catch(console.error)
-      .finally(() => (playing = false));
-  }
-  res.end(JSON.stringify({ playing, ...status }));
+  if (url.pathname === "/play" && !status.playing) startPlay(speedFrom(url.searchParams.get("speed")));
+  res.end(JSON.stringify(status));
 }).listen(3001, () => console.log("replayer idle on :3001"));
