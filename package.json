@@ -1,0 +1,10 @@
+{
+  "name": "rplace",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "replayer": "node src/replayer.ts",
+    "api": "node src/api.ts"
+  },
+  "dependencies": { "kafkajs": "^2.2.4" }
+}
