@@ -3,7 +3,8 @@
 // across several aggregators. Redis comes back when we need either.
 import { kafka, TOPIC, SIZE, bucketOf, cellOf, colorIndex } from "./shared.ts";
 
-type Bucket = { cells: Map<number, number>; users: Map<string, number> };
+// per-user counts (top-20) are parked: 10M users x 1000 buckets would not fit in memory. uid stays in the events.
+type Bucket = { cells: Map<number, number> };
 export const buckets = new Map<number, Bucket>();
 export const canvas = Buffer.alloc(SIZE * SIZE);
 export const progress = { processed: 0 };
@@ -25,12 +26,11 @@ export async function startAggregator() {
   await consumer.run({
     eachBatch: async ({ batch, heartbeat }) => {
       for (const m of batch.messages) {
-        const [ts, user, x, y, color] = m.value!.toString().split(",");
+        const [ts, , x, y, color] = m.value!.toString().split(",");
         const b = bucketOf(+ts);
-        const bucket = buckets.get(b) ?? { cells: new Map(), users: new Map() };
+        const bucket = buckets.get(b) ?? { cells: new Map() };
         buckets.set(b, bucket);
         bump(bucket.cells, cellOf(+x, +y));
-        bump(bucket.users, user);
         // last write wins; same pixel => same cell => same partition, so order is preserved
         canvas[+y * SIZE + +x] = colorIndex.get(color)!;
         progress.processed++;
