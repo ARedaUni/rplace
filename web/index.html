@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>r/place 2022 replay</title>
+  </head>
+  <body>
+    <header>
+      <b>r/place 2022 replay</b>
+      <button id="play">▶ Play</button>
+      <select id="speed"><option>1</option><option>10</option><option selected>60</option><option>600</option><option>3600</option></select>×
+      <button id="live">Live</button>
+      <label><input type="checkbox" id="heat" /> heat</label>
+      <span id="status"></span>
+    </header>
+    <div id="stage"></div>
+    <aside id="panel" hidden></aside>
+    <footer><input type="range" id="scrub" min="0" value="0" /><span id="when"></span></footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

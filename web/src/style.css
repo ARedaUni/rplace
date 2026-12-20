@@ -1,0 +1,15 @@
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto 1fr auto; background: #1b1b1f; color: #eee; font: 14px system-ui, sans-serif; overflow: hidden; }
+header, footer { display: flex; gap: 10px; align-items: center; padding: 8px 14px; background: #26262c; }
+header b { margin-right: auto; }
+button, select { background: #3a3a44; color: inherit; border: 0; border-radius: 4px; padding: 5px 10px; font: inherit; cursor: pointer; }
+button.on { background: #ff4500; }
+#stage { position: relative; min-height: 0; }
+#stage canvas { display: block; }
+#scrub { flex: 1; }
+#when, #status { font-variant-numeric: tabular-nums; color: #aaa; }
+#panel { position: absolute; top: 48px; right: 0; bottom: 48px; width: 260px; padding: 14px; background: #26262ce6; border-left: 1px solid #444; }
+#panel[hidden] { display: none; }
+.sw { display: inline-block; width: 14px; height: 14px; vertical-align: middle; border: 1px solid #888; }
+html, body { overscroll-behavior: none; }
+#stage canvas { touch-action: none; }
