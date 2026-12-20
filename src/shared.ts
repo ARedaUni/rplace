@@ -7,7 +7,7 @@ export const BUCKET_MS = 300_000;
 export const GRID = 40;
 export const CELL = 50;
 
-export const kafka = new Kafka({ clientId: "rplace", brokers: ["localhost:19092"], logLevel: 1 });
+export const kafka = new Kafka({ clientId: "rplace", brokers: [process.env.KAFKA_BROKER ?? "localhost:19092"], logLevel: 1 });
 
 export const cellOf = (x: number, y: number) => Math.floor(y / CELL) * GRID + Math.floor(x / CELL);
 export const bucketOf = (tsMs: number) => Math.floor(tsMs / BUCKET_MS);

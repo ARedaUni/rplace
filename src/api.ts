@@ -17,7 +17,7 @@ const bucketIds = Object.keys(oracle);
 const snapshotFile = (bucket: number) => `data/snapshots/${bucket}.bin.gz`;
 
 async function replayerStatus(): Promise<{ sent: number; total: number }> {
-  try { return await (await fetch("http://localhost:3001/status")).json(); } catch { return { sent: 0, total: 0 }; }
+  try { return await (await fetch(`${process.env.REPLAYER_URL ?? "http://localhost:3001"}/status`)).json(); } catch { return { sent: 0, total: 0 }; }
 }
 
 async function state(bucket: string) {

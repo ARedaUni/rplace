@@ -5,7 +5,7 @@ import { kafka, TOPIC, PARTITIONS } from "./shared.ts";
 import { countEvents, readEvents } from "./events.ts";
 import { paced, realClock } from "./pacing.ts";
 
-const API_RESET_URL = "http://localhost:3000/reset";
+const API_RESET_URL = `${process.env.API_URL ?? "http://localhost:3000"}/reset`;
 const DEFAULT_SPEED = 60;
 
 const producer = kafka.producer();
