@@ -51,7 +51,9 @@ const label = (b: number) => new Date(b * BUCKET_MS).toISOString().slice(0, 16).
 
 let view: View = { bucket: bucketIds[bucketIds.length - 1], heat: false };
 const scrubTo = () => { view = { bucket: bucketIds[+scrub.value], heat: heatBox.checked }; return viewer.show(view); };
-scrub.oninput = scrubTo;
+// debounce: a drag fires `input` dozens of times a second; only fetch once the slider has paused for 120 ms
+let pause: ReturnType<typeof setTimeout>;
+scrub.oninput = () => { $("when").textContent = label(bucketIds[+scrub.value]); clearTimeout(pause); pause = setTimeout(scrubTo, 120); };
 heatBox.onchange = scrubTo;
 
 // ---- click -> side panel (slot for artwork biographies in release 2) ----
