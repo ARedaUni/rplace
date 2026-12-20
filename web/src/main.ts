@@ -2,7 +2,7 @@ import "./style.css";
 import * as PIXI from "pixi.js";
 import { Viewport } from "pixi-viewport";
 
-const SIZE = 2000, GRID = 40, CELL = 50, BUCKET_MS = 300_000, POLL_MS = 1000;
+const SIZE = 2000, BUCKET_MS = 300_000, POLL_MS = 1000;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 // ---- canvas bytes -> pixels. Byte = palette index + 1; 0 = never placed (white). ----
@@ -12,16 +12,19 @@ const off = Object.assign(document.createElement("canvas"), { width: SIZE, heigh
 const octx = off.getContext("2d")!, img = octx.createImageData(SIZE, SIZE);
 let bytes: Uint8Array = new Uint8Array(SIZE * SIZE);
 
-function paint(b: Uint8Array) {
-  bytes = b;
+// heat ramp: none = black, then dark red -> orange -> yellow -> white (sqrt so 1-2 placements still show)
+const heatLut = Array.from({ length: 16 }, (_, n) => { const t = n / 15; // stored level 0..15 = sqrt-scaled count; top = 255+ placements in the 9x9 area over the last hour
+  return [Math.min(255, t * 2.2 * 255), Math.max(0, Math.min(255, (t - 0.35) * 2.6 * 255)), Math.max(0, Math.min(255, (t - 0.8) * 5 * 255))]; });
+function paint(b: Uint8Array, lut = rgb) {
+  if (lut === rgb) bytes = b;
   const d = img.data;
-  for (let i = 0; i < b.length; i++) { const c = rgb[b[i]]; d[i * 4] = c[0]; d[i * 4 + 1] = c[1]; d[i * 4 + 2] = c[2]; d[i * 4 + 3] = 255; }
+  for (let i = 0; i < b.length; i++) { const c = lut[b[i]]; d[i * 4] = c[0]; d[i * 4 + 1] = c[1]; d[i * 4 + 2] = c[2]; d[i * 4 + 3] = 255; }
   octx.putImageData(img, 0, 0);
   tex.baseTexture.update();
 }
 const fetchBytes = async (url: string) => new Uint8Array(await (await fetch(url)).arrayBuffer());
 
-// ---- Pixi: viewport (pan/zoom) holding the canvas texture + heat overlay ----
+// ---- Pixi: viewport (pan/zoom) holding the canvas texture + canvas texture ----
 const stage = $("stage");
 const app = new PIXI.Application({ resizeTo: stage, background: 0x1b1b1f, resolution: devicePixelRatio, autoDensity: true });
 stage.append(app.view as HTMLCanvasElement);
@@ -36,15 +39,9 @@ vp.addChild(new PIXI.Sprite(tex));
 vp.fit(); vp.moveCenter(SIZE / 2, SIZE / 2);
 addEventListener("resize", () => vp.resize(stage.clientWidth, stage.clientHeight));
 
-const heatCanvas = Object.assign(document.createElement("canvas"), { width: GRID, height: GRID });
-const heatTex = PIXI.Texture.from(heatCanvas, { scaleMode: PIXI.SCALE_MODES.NEAREST });
-const heat = new PIXI.Sprite(heatTex);
-heat.scale.set(CELL); heat.visible = false;
-vp.addChild(heat);
-
 // ---- modes: "live" polls /canvas; "scrub" shows a snapshot. Only the latest scrub position is ever loaded. ----
 let mode: "live" | "scrub" = "live", bucket = 0;
-let heatCounts: Record<string, number> = {};
+let heatBytes = new Uint8Array(SIZE * SIZE);
 const bucketIds: number[] = (await (await fetch("/state")).json()).bucketIds.map(Number);
 const scrub = $<HTMLInputElement>("scrub");
 scrub.max = String(bucketIds.length - 1);
@@ -52,15 +49,13 @@ scrub.max = String(bucketIds.length - 1);
 const label = (b: number) => new Date(b * BUCKET_MS).toISOString().slice(0, 16).replace("T", " ") + " UTC";
 
 async function showHeat() {
-  heat.visible = $<HTMLInputElement>("heat").checked && mode === "scrub";
-  if (!heat.visible) return;
-  heatCounts = await (await fetch(`/heat?b=${bucket}`)).json();
-  const max = Math.max(1, ...Object.values(heatCounts));
-  const ctx = heatCanvas.getContext("2d")!, im = ctx.createImageData(GRID, GRID);
-  for (const [cell, n] of Object.entries(heatCounts)) {
-    const o = +cell * 4; im.data[o] = 255; im.data[o + 1] = 69; im.data[o + 3] = Math.round((n / max) * 200);
-  }
-  ctx.putImageData(im, 0, 0); heatTex.baseTexture.update();
+  if (mode !== "scrub") return;  // the canvas itself turns into the heatmap: same texture, colour ramp instead of palette
+  const b = bucket, heatOn = $<HTMLInputElement>("heat").checked && mode === "scrub";
+  const [snap, h] = await Promise.all([fetchBytes(`/snapshot?b=${b}`), heatOn ? fetch(`/heatpx?b=${b}`) : null]);
+  bytes = snap;
+  if (!h) return paint(snap);
+  heatBytes = h.ok ? new Uint8Array(await h.arrayBuffer()) : new Uint8Array(SIZE * SIZE);
+  paint(heatBytes, heatLut);
 }
 
 let wanted = -1, busy = false;
@@ -70,9 +65,8 @@ async function loadScrub() {  // coalesce: while loading, newer positions overwr
   while (wanted >= 0) {
     const i = wanted; wanted = -1;
     bucket = bucketIds[i];
-    paint(await fetchBytes(`/snapshot?b=${bucket}`));
+    await showHeat();  // fetches what the current view needs and paints ONCE (painting colour then heat = flicker)
     $("when").textContent = label(bucket);
-    await showHeat();
   }
   busy = false;
 }
@@ -81,7 +75,7 @@ $<HTMLInputElement>("heat").onchange = showHeat;
 
 function setMode() {
   $("live").classList.toggle("on", mode === "live");
-  if (mode === "live") { heat.visible = false; $("when").textContent = "live"; }
+  if (mode === "live") { $("when").textContent = "live"; }
 }
 $("live").onclick = () => { mode = "live"; setMode(); poll(); };
 
@@ -106,10 +100,9 @@ vp.on("clicked", ({ world }) => {
   const x = Math.floor(world.x), y = Math.floor(world.y);
   if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) return;
   const idx = bytes[y * SIZE + x], hex = idx ? palette[idx - 1] : "#ffffff";
-  const cell = Math.floor(y / CELL) * GRID + Math.floor(x / CELL);
   const p = $("panel"); p.hidden = false;
   p.innerHTML = `<b>(${x}, ${y})</b><p><span class="sw" style="background:${hex}"></span> ${hex}</p>
-    <p>cell ${cell}${mode === "scrub" ? ` · ${heatCounts[cell] ?? 0} placements in this 5 min` : ""}</p>
+    <p>${mode === "scrub" ? `~${Math.round((heatBytes[y * SIZE + x] / 15) ** 2 * 255)} placements within ~9px over the last hour` : ""}</p>
     <p style="color:#888">Artwork details will appear here.</p>`;
 });
 

@@ -57,6 +57,12 @@ createServer(async (req, res) => {
     res.setHeader("content-type", "application/octet-stream"); res.setHeader("content-encoding", "gzip");
     return res.end(readFileSync(file));
   }
+  if (url.pathname === "/heatpx") { // per-pixel placements during bucket B (offline: src/heatmaps.ts), gzipped, served as-is
+    const file = `data/heat/${Number(url.searchParams.get("b"))}.bin.gz`;
+    if (!existsSync(file)) { res.statusCode = 404; return res.end(); }
+    res.setHeader("content-type", "application/octet-stream"); res.setHeader("content-encoding", "gzip");
+    return res.end(readFileSync(file));
+  }
   if (url.pathname === "/heat") return json(oracle[url.searchParams.get("b") ?? ""]?.cells ?? {}); // precomputed counts, any bucket
   if (url.pathname === "/state") return json(await state(url.searchParams.get("bucket") ?? bucketIds[0]));
   if (url.pathname === "/verify") return json(await verify());
