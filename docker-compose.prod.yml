@@ -1,0 +1,52 @@
+# Production stack. Only caddy publishes ports. Needs .env with GHCR_OWNER (and optionally SITE_ADDRESS).
+# Hardening on every service: no-new-privileges, memory cap. Node services and caddy: also read-only rootfs, all caps dropped.
+x-hardened: &hardened
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  redpanda:
+    <<: *hardened
+    image: redpandadata/redpanda:v24.2.7@sha256:82a69763bef8d8b55ea5a520fa1b38f993908ef68946819ca1aed43541824c48
+    command: [redpanda, start, --smp=1, --memory=1G, --overprovisioned, --node-id=0,
+      "--kafka-addr=PLAINTEXT://0.0.0.0:9092", "--advertise-kafka-addr=PLAINTEXT://redpanda:9092"]
+    mem_limit: 1536m
+    volumes: ["redpanda:/var/lib/redpanda/data"]
+
+  api:
+    <<: *hardened
+    image: ghcr.io/${GHCR_OWNER}/rplace-app:latest
+    environment: { KAFKA_BROKER: "redpanda:9092", REPLAYER_URL: "http://replayer:3001" }
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs: ["/tmp"]
+    mem_limit: 512m
+    volumes: ["./data:/app/data:ro"]
+    depends_on: [redpanda]
+
+  replayer:
+    <<: *hardened
+    image: ghcr.io/${GHCR_OWNER}/rplace-app:latest
+    command: ["node", "src/replayer.ts"]
+    environment: { KAFKA_BROKER: "redpanda:9092", API_URL: "http://api:3000" }
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs: ["/tmp"]
+    mem_limit: 512m
+    volumes: ["./data:/app/data:ro"]
+    depends_on: [redpanda, api]
+
+  caddy:
+    <<: *hardened
+    image: ghcr.io/${GHCR_OWNER}/rplace-caddy:latest
+    environment: { SITE_ADDRESS: "${SITE_ADDRESS:-:80}" }
+    ports: ["80:80", "443:443"]
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]   # binds 80/443 as root-in-container without any other capability
+    tmpfs: ["/config", "/tmp"]    # caddy writes its autosave under /config
+    mem_limit: 256m
+    volumes: ["caddy_data:/data"]
+    depends_on: [api]
+
+volumes: { redpanda: {}, caddy_data: {} }

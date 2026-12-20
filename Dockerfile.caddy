@@ -1,0 +1,21 @@
+# Caddy with the per-IP rate-limit plugin, serving the built web UI. Base images pinned by digest.
+FROM node:22.18-slim@sha256:752ea8a2f758c34002a0461bd9f1cee4f9a3c36d48494586f60ffce1fc708e0e AS web
+# web/ imports ../../src/heatmath.ts and its tests import vitest, both from the repo root, so the root tree is needed.
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY src ./src
+WORKDIR /app/web
+COPY web/package*.json ./
+RUN npm ci
+COPY web ./
+RUN npm run build
+
+# caddy 2.11.9
+FROM caddy:2.11.9-builder@sha256:409a9e515de42fb07fda78ac23b0c37f75d6a039858c399cad3de5c1c97eeeeb AS build
+RUN xcaddy build --with github.com/mholt/caddy-ratelimit
+
+FROM caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+COPY --from=build /usr/bin/caddy /usr/bin/caddy
+COPY --from=web /app/web/dist /srv/web
+COPY deploy/Caddyfile /etc/caddy/Caddyfile

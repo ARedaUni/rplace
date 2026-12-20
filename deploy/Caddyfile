@@ -1,0 +1,24 @@
+{
+	order rate_limit before basicauth
+}
+
+# SITE_ADDRESS=":80" (IP only) or a hostname (Caddy then gets a Let's Encrypt cert).
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	rate_limit {
+		zone per_ip {
+			key {remote_host}
+			events 300
+			window 1m
+		}
+	}
+
+	# Allowlist: only read-only API paths are forwarded. /reset, /verify, /play and the
+	# replayer (:3001) are never reachable from outside.
+	@api path /palette /canvas /state /heat /snapshot /heatpx
+	reverse_proxy @api api:3000
+
+	root * /srv/web
+	file_server
+}
