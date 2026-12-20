@@ -3,7 +3,7 @@
 <style>
   body { font: 14px system-ui; margin: 20px; background: #111; color: #eee }
   canvas { width: 800px; height: 800px; image-rendering: pixelated; background: #fff; display: block }
-  #heat { display: none; background: #000 }
+  #heat { width: 400px; height: 400px; background: #000; margin-top: 12px }
   #side { margin-left: 20px; max-width: 420px } .row { display: flex }
   button, select { font: inherit; margin-right: 6px } #verdict { font-size: 18px; margin: 10px 0 }
   ol { font-size: 11px; padding-left: 20px } .ok { color: #4c4 } .bad { color: #e54 }
@@ -11,23 +11,22 @@
 <div class="row">
   <div>
     <canvas id="canvas" width="2000" height="2000"></canvas>
-    <canvas id="heat" width="40" height="40"></canvas>
   </div>
   <div id="side">
     <div>speed <select id="speed"><option>30</option><option selected>60</option><option>300</option><option>1000</option></select>
       <button id="play">Play</button>
-      <button id="toggle">Heatmap</button>
-      <select id="bucket"></select></div>
+      </div>
     <div><input id="at" type="range" min="0" max="1001" value="0" style="width:100%"><div id="atlabel">timeline: start</div></div>
     <p id="progress">idle</p>
     <p id="verdict"></p>
-    <b>top users (this bucket)</b><ol id="top"></ol>
+    <b>heatmap: pixels placed per 50px cell, this bucket</b>
+    <canvas id="heat" width="40" height="40"></canvas>
   </div>
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
 const cctx = $("canvas").getContext("2d"), hctx = $("heat").getContext("2d");
-let state, verified = false, rgb = [[255, 255, 255]], heatmap = false;
+let state, verified = false, rgb = [[255, 255, 255]];
 
 fetch("/palette").then((r) => r.json()).then((p) => {
   rgb = [[255, 255, 255], ...p.map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)))];
@@ -35,13 +34,6 @@ fetch("/palette").then((r) => r.json()).then((p) => {
 
 $("play").onclick = () => { live = true; verified = false; $("verdict").textContent = "";
   fetch(`http://localhost:3001/play?speed=${$("speed").value}&from=${atMs()}`); };
-$("toggle").onclick = () => {
-  heatmap = !heatmap;
-  $("canvas").style.display = heatmap ? "none" : "block";
-  $("heat").style.display = heatmap ? "block" : "none";
-  $("toggle").textContent = heatmap ? "Canvas" : "Heatmap";
-};
-$("bucket").onchange = drawSide;
 // timeline: one slider step per 5-minute bucket; dragging shows that bucket's precomputed snapshot (no server work)
 let live = false; // true once Play is pressed: then the canvas comes from the aggregator instead
 const bucketAt = () => Number(state?.bucketIds?.[$("at").value] ?? 0);
@@ -52,9 +44,10 @@ $("at").oninput = async () => {
   live = false; label();
   if (seeking) { pending = true; return; }
   seeking = true;
-  do { pending = false; const t = performance.now();
-    const r = await fetch(`/snapshot?b=${bucketAt()}`);
-    if (r.ok) { await drawBytes(new Uint8Array(await r.arrayBuffer())); label(`(${Math.round(performance.now() - t)} ms)`); }
+  do { pending = false; const t = performance.now(), b = bucketAt();
+    const [snap, heat] = await Promise.all([fetch(`/snapshot?b=${b}`), fetch(`/heat?b=${b}`)]); // every view follows the slider
+    drawHeat(await heat.json());
+    if (snap.ok) { await drawBytes(new Uint8Array(await snap.arrayBuffer())); label(`(${Math.round(performance.now() - t)} ms)`); }
   } while (pending);
   seeking = false;
 };
@@ -69,34 +62,30 @@ async function drawBytes(bytes) {
   cctx.putImageData(img, 0, 0);
 }
 
-function drawSide() {
-  if (!state) return;
-  const { cells, top } = state;
+function drawHeat(cells) {
   const max = Math.max(1, ...Object.values(cells).map(Number));
   hctx.clearRect(0, 0, 40, 40);
   for (const [cell, n] of Object.entries(cells)) {
     hctx.fillStyle = `hsl(${240 - 240 * n / max}, 90%, 50%)`;
     hctx.fillRect(cell % 40, Math.floor(cell / 40), 1, 1);
   }
-  $("top").innerHTML = top.map(([u, n]) => `<li>${n} · ${u.slice(0, 16)}…</li>`).join("");
 }
 
 let busy = false;
 async function tick() {
   if (busy) return; busy = true;
   try {
-    const sel = $("bucket");
-    state = await (await fetch(`/state?bucket=${sel.value}`)).json();
-    if (!sel.options.length) state.bucketIds.map(Number).forEach((b) => sel.add(new Option(new Date(b * 300000).toISOString().slice(11, 16), b)));
+    const first = !state;
+    state = await (await fetch("/state")).json();
+    if (first) $("at").oninput(); // show the starting view once we know the bucket ids
     $("progress").textContent = `sent ${state.sent} · processed ${state.processed} · lag ${state.sent - state.processed} · total ${state.total}`;
-    drawSide();
-    if (!heatmap && live) await drawCanvas();
+    if (live) await drawCanvas();
     if (!verified && state.total && state.processed === state.total) {
       verified = true;
       const v = await (await fetch("/verify")).json();
       $("verdict").className = v.ok ? "ok" : "bad";
-      $("verdict").textContent = v.ok ? "✓ matches DuckDB (canvas, cells, top 20)"
-        : `✗ ${v.pixelDiffs} pixel diffs, ${v.cellDiffs} cell diffs, ${v.topDiffs} top-20 diffs`;
+      $("verdict").textContent = v.ok ? "✓ matches DuckDB (canvas, cells)"
+        : `✗ ${v.pixelDiffs} pixel diffs, ${v.cellDiffs} cell diffs`;
     }
   } finally { busy = false; }
 }

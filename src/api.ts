@@ -1,6 +1,6 @@
 // Runs the aggregator in-process and serves:
 //   GET /            page            GET /canvas   canvas bytes        GET /palette
-//   GET /state?bucket=B   progress + cells + top-20 for one bucket
+//   GET /state   progress   GET /heat?b=B   cell counts for a bucket   GET /snapshot?b=B   canvas at start of B
 //   GET /verify      exact comparison with the DuckDB oracle files
 //   POST /reset      called by the replayer at the start of a play
 import { createServer } from "node:http";
@@ -57,6 +57,7 @@ createServer(async (req, res) => {
     res.setHeader("content-type", "application/octet-stream"); res.setHeader("content-encoding", "gzip");
     return res.end(readFileSync(file));
   }
+  if (url.pathname === "/heat") return json(oracle[url.searchParams.get("b") ?? ""]?.cells ?? {}); // precomputed counts, any bucket
   if (url.pathname === "/state") return json(await state(url.searchParams.get("bucket") ?? bucketIds[0]));
   if (url.pathname === "/verify") return json(await verify());
   if (url.pathname === "/palette") return json(palette);
