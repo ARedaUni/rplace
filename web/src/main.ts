@@ -4,7 +4,7 @@ import { Viewport } from "pixi-viewport";
 import { createViewer, type Frame, type View } from "./view.ts";
 import { dequantise } from "../../src/heatmath.ts";
 
-const SIZE = 2000, BUCKET_MS = 300_000, POLL_MS = 1000;
+const SIZE = 2000, BUCKET_MS = 300_000;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 // ---- canvas bytes -> pixels. Byte = palette index + 1; 0 = never placed (white). ----
@@ -43,32 +43,16 @@ vp.fit(); vp.moveCenter(SIZE / 2, SIZE / 2);
 addEventListener("resize", () => vp.resize(stage.clientWidth, stage.clientHeight));
 
 // ---- one value says what is on screen; controls replace it, the viewer paints it (see view.ts) ----
-const viewer = createViewer({ fetchBytes, paint: (f) => { paint(f); $("when").textContent = view.kind === "live" ? "live" : label(view.bucket); } });
+const viewer = createViewer({ fetchBytes, paint: (f) => { paint(f); $("when").textContent = label(view.bucket); } });
 const bucketIds: number[] = (await (await fetch("/state")).json()).bucketIds.map(Number);
 const scrub = $<HTMLInputElement>("scrub"), heatBox = $<HTMLInputElement>("heat");
 scrub.max = String(bucketIds.length - 1);
 const label = (b: number) => new Date(b * BUCKET_MS).toISOString().slice(0, 16).replace("T", " ") + " UTC";
 
-const LIVE: View = { kind: "live" };
-let view: View = LIVE;
-const go = (v: View) => { view = v; $("live").classList.toggle("on", v.kind === "live"); return viewer.show(v); };
-const scrubTo = () => go({ kind: "scrub", bucket: bucketIds[+scrub.value], heat: heatBox.checked });
+let view: View = { bucket: bucketIds[bucketIds.length - 1], heat: false };
+const scrubTo = () => { view = { bucket: bucketIds[+scrub.value], heat: heatBox.checked }; return viewer.show(view); };
 scrub.oninput = scrubTo;
-heatBox.onchange = () => { if (view.kind === "scrub") scrubTo(); };
-$("live").onclick = () => go(LIVE);
-
-// ---- live polling + play ----
-function poll() { if (view.kind === "live") return go(LIVE); }
-setInterval(poll, POLL_MS);
-
-const playBtn = $("play");
-playBtn.onclick = async () => { go(LIVE); await fetch(`/play?speed=${$<HTMLSelectElement>("speed").value}`); };
-setInterval(async () => {
-  try {
-    const s = await (await fetch("/status")).json();
-    $("status").textContent = s.total ? `${s.playing ? "playing" : "idle"} · ${((s.sent / s.total) * 100).toFixed(1)}%` : "";
-  } catch { $("status").textContent = "replayer offline"; }
-}, 1000);
+heatBox.onchange = scrubTo;
 
 // ---- click -> side panel (slot for artwork biographies in release 2) ----
 vp.on("clicked", ({ world }) => {
@@ -81,4 +65,5 @@ vp.on("clicked", ({ world }) => {
     <p style="color:#888">Artwork details will appear here.</p>`;
 });
 
-await go(LIVE);
+scrub.value = scrub.max; // open on the finished canvas
+await scrubTo();

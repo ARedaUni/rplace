@@ -7,16 +7,28 @@
 	encode zstd gzip
 
 	rate_limit {
-		zone per_ip {
+		# Timeline files: a fast scrub fires many requests, and the browser caches repeats (immutable).
+		zone scrub_per_ip {
+			match {
+				path /snapshot /heatpx
+			}
+			key {remote_host}
+			events 1200
+			window 1m
+		}
+		zone other_per_ip {
+			match {
+				not path /snapshot /heatpx
+			}
 			key {remote_host}
 			events 300
 			window 1m
 		}
 	}
 
-	# Allowlist: only read-only API paths are forwarded. /reset, /verify, /play and the
-	# replayer (:3001) are never reachable from outside.
-	@api path /palette /canvas /state /heat /snapshot /heatpx
+	# Allowlist: only read-only API paths are forwarded. everything else, including the
+	# static files' fallbacks, never reaches the API.
+	@api path /palette /state /heat /snapshot /heatpx
 	reverse_proxy @api api:3000
 
 	root * /srv/web
