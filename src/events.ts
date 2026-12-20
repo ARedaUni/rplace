@@ -16,9 +16,9 @@ export async function countEvents(): Promise<number> {
 
 // ponytail: relies on the file already being sorted by time (merge_events.py guarantees it) -- an ORDER BY here
 // would sort 160M rows on every play. Add one only if the file ever stops being sorted.
-export async function* readEvents(): AsyncGenerator<PixelEvent> {
+export async function* readEvents(fromMs = 0): AsyncGenerator<PixelEvent> {
   const result = await (await open()).stream(
-    `select epoch_ms(ts), uid, x, y, color from read_parquet('${EVENTS_FILE}')`);
+    `select epoch_ms(ts), uid, x, y, color from read_parquet('${EVENTS_FILE}') where ts > epoch_ms(${fromMs})`);
   for await (const rows of result.yieldRows()) {
     for (const [ts, uid, x, y, color] of rows) {
       yield { tsMs: Number(ts), key: String(cellOf(Number(x), Number(y))), value: `${ts},${uid},${x},${y},${color}` };

@@ -18,21 +18,21 @@ async function ensureTopic() {
   await admin.disconnect();
 }
 
-const resetAggregator = () => fetch(API_RESET_URL, { method: "POST" });
+const resetAggregator = (from: number) => fetch(`${API_RESET_URL}?at=${from}`, { method: "POST" });
 
-async function play(speed: number) {
-  await resetAggregator();
+async function play(speed: number, from: number) {
+  await resetAggregator(from);
   status.sent = 0;
   status.total = await countEvents();
-  for await (const batch of paced(readEvents(), speed, realClock)) {
+  for await (const batch of paced(readEvents(from), speed, realClock)) {
     await producer.send({ topic: TOPIC, messages: batch.map(({ key, value }) => ({ key, value })) });
     status.sent += batch.length;
   }
 }
 
-function startPlay(speed: number) {
+function startPlay(speed: number, from: number) {
   status.playing = true;
-  play(speed).catch(console.error).finally(() => (status.playing = false));
+  play(speed, from).catch(console.error).finally(() => (status.playing = false));
 }
 
 const speedFrom = (param: string | null) => (Number(param) > 0 ? Number(param) : DEFAULT_SPEED);
@@ -43,6 +43,6 @@ await producer.connect();
 createServer((req, res) => {
   res.setHeader("access-control-allow-origin", "*");
   const url = new URL(req.url!, "http://x");
-  if (url.pathname === "/play" && !status.playing) startPlay(speedFrom(url.searchParams.get("speed")));
+  if (url.pathname === "/play" && !status.playing) startPlay(speedFrom(url.searchParams.get("speed")), Number(url.searchParams.get("from")) || 0);
   res.end(JSON.stringify(status));
 }).listen(3001, () => console.log("replayer idle on :3001"));

@@ -18,6 +18,7 @@
       <button id="play">Play</button>
       <button id="toggle">Heatmap</button>
       <select id="bucket"></select></div>
+    <div><input id="at" type="range" min="0" max="1001" value="0" style="width:100%"><div id="atlabel">timeline: start</div></div>
     <p id="progress">idle</p>
     <p id="verdict"></p>
     <b>top users (this bucket)</b><ol id="top"></ol>
@@ -32,8 +33,8 @@ fetch("/palette").then((r) => r.json()).then((p) => {
   rgb = [[255, 255, 255], ...p.map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)))];
 });
 
-$("play").onclick = () => { verified = false; $("verdict").textContent = "";
-  fetch(`http://localhost:3001/play?speed=${$("speed").value}`); };
+$("play").onclick = () => { live = true; verified = false; $("verdict").textContent = "";
+  fetch(`http://localhost:3001/play?speed=${$("speed").value}&from=${atMs()}`); };
 $("toggle").onclick = () => {
   heatmap = !heatmap;
   $("canvas").style.display = heatmap ? "none" : "block";
@@ -41,9 +42,25 @@ $("toggle").onclick = () => {
   $("toggle").textContent = heatmap ? "Canvas" : "Heatmap";
 };
 $("bucket").onchange = drawSide;
+// timeline: one slider step per 5-minute bucket; dragging shows that bucket's precomputed snapshot (no server work)
+let live = false; // true once Play is pressed: then the canvas comes from the aggregator instead
+const bucketAt = () => Number(state?.bucketIds?.[$("at").value] ?? 0);
+const atMs = () => bucketAt() * 300000 - 1; // replay events from the bucket start (snapshot = state just before it)
+const label = (extra = "") => { $("atlabel").textContent = "timeline: " + new Date(bucketAt() * 300000).toISOString().slice(0, 16) + "Z " + extra; };
+let seeking = false, pending = false;
+$("at").oninput = async () => {
+  live = false; label();
+  if (seeking) { pending = true; return; }
+  seeking = true;
+  do { pending = false; const t = performance.now();
+    const r = await fetch(`/snapshot?b=${bucketAt()}`);
+    if (r.ok) { await drawBytes(new Uint8Array(await r.arrayBuffer())); label(`(${Math.round(performance.now() - t)} ms)`); }
+  } while (pending);
+  seeking = false;
+};
 
-async function drawCanvas() {
-  const bytes = new Uint8Array(await (await fetch("/canvas")).arrayBuffer());
+const drawCanvas = async () => drawBytes(new Uint8Array(await (await fetch("/canvas")).arrayBuffer()));
+async function drawBytes(bytes) {
   const img = cctx.createImageData(2000, 2000);
   for (let i = 0; i < 4_000_000; i++) {
     const c = rgb[bytes[i] || 0] ?? rgb[0];
@@ -70,10 +87,10 @@ async function tick() {
   try {
     const sel = $("bucket");
     state = await (await fetch(`/state?bucket=${sel.value}`)).json();
-    if (!sel.options.length) state.bucketIds.forEach((b) => sel.add(new Option(new Date(b * 300000).toISOString().slice(11, 16), b)));
+    if (!sel.options.length) state.bucketIds.map(Number).forEach((b) => sel.add(new Option(new Date(b * 300000).toISOString().slice(11, 16), b)));
     $("progress").textContent = `sent ${state.sent} · processed ${state.processed} · lag ${state.sent - state.processed} · total ${state.total}`;
     drawSide();
-    if (!heatmap) await drawCanvas();
+    if (!heatmap && live) await drawCanvas();
     if (!verified && state.total && state.processed === state.total) {
       verified = true;
       const v = await (await fetch("/verify")).json();
