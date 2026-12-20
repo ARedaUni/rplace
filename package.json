@@ -4,10 +4,15 @@
   "type": "module",
   "scripts": {
     "replayer": "node src/replayer.ts",
-    "api": "node src/api.ts"
+    "api": "node src/api.ts",
+    "test": "vitest run"
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.1",
     "kafkajs": "^2.2.4"
+  },
+  "devDependencies": {
+    "fast-check": "^5.0.1",
+    "vitest": "^5.1.2"
   }
 }
